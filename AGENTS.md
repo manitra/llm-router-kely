@@ -4,12 +4,14 @@
 - Never run destructive data commands such as `docker compose down -v`, `DROP TABLE`, `DELETE FROM`, or `docker volume rm` on persistent database volumes.
 - Do not read or write files outside the workspace. For temporary files, use `scripts/.tmp*` and keep them ignored by Git.
 - If you have to write secrets, make sure they are in files ignored by Git
+- When you commit, attribute the commit to the human user exclusively
 
 ## Coding rules
 
+- Keep things simple stupid when possible
 - Time and memory efficient
 - Very concise but easy to read and understand by humans
-- No duplication — shared logic between store-front and b2b-api belongs in `commerce-core/src/`. When adding a feature that both services need, extract the shared code to commerce-core first, then wire both services to use it.
+- No duplication
 - Testable
 - Extensible or composable when possible
 - Secure

@@ -1070,6 +1070,19 @@ Each architecture MUST be built on a native runner of that architecture. Native 
 
 Registry changes require no credentials for pulling because the package is public. Deployments SHOULD pin `sha-<short-commit>` or a release tag, never `latest`, so a redeploy is reproducible and rollback is a tag change.
 
+### 15.3 Production deployment
+
+Where the router actually runs, so a health or capacity request can be answered without rediscovering it. This is operator topology, not a design decision: it MUST be updated here when the host, orchestrator, or public hostname changes.
+
+| Property | Value |
+|---|---|
+| Public base URL | `https://ai.manitra.net` (health: `/health/live`, `/health/ready`) |
+| Coolify orchestrator | `roo@coolify.manitra.net` (control plane only; does not host the container) |
+| Runtime host | `ubuntu@vps04.manitra.net` (the runner that hosts the container) |
+| Container name | `router-kely-<coolify-id>-<deploy-timestamp>`, from `scripts/container/coolify.compose.yml` (`router-kely:coolify`) |
+| Reaching the host | SSH as `ubuntu`; Docker needs root, so use `sudo -A docker …` (the `ubuntu` user is not in the `docker` group) |
+
+Observed baseline (2026-11-30, ~3 weeks uptime, single replica): **~7% of one core** average CPU, **~33 MiB** RSS working set, 14–16 threads, 0 restarts, 0 OOM kills, all `200`s. The container is started without memory or CPU limits, so it can use the whole 7.5 GiB host if it ever leaked — the footprint, not a cgroup cap, is what keeps it small. The router is **not** in EKS02/EKS04; those clusters host the MVola app, not this service.
 
 ## 16. Security requirements
 
