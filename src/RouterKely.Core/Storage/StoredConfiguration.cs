@@ -128,8 +128,12 @@ public sealed class StoredConfiguration
     public void Validate()
     {
         // ToRuntime always names an identity file, so the runtime validation that refuses a blank
-        // one cannot fail here; every other rule is the runtime's own.
-        ToRuntime().Validate();
+        // one cannot fail here; every other rule - including the identity limits - is the
+        // runtime's own.
+        RouterConfiguration runtime = ToRuntime();
+        IdentityConfiguration identity = runtime.Identity;
+        runtime.Identity = identity with { FilePath = "identity" };
+        runtime.Validate();
     }
 
     /// <summary>The settings a running process cannot pick up without a restart, with their labels.</summary>

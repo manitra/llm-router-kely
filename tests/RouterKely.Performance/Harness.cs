@@ -41,7 +41,8 @@ internal static class Harness
     internal static Process StartRouter(
         string executable,
         string configurationPath,
-        string logPrefix = "  router: ")
+        string logPrefix = "  router: ",
+        IReadOnlyDictionary<string, string>? environment = null)
     {
         var start = new ProcessStartInfo(executable)
         {
@@ -51,6 +52,8 @@ internal static class Harness
         };
         start.Environment["ROUTERKELY_CONFIG"] = configurationPath;
         start.Environment["ROUTERKELY_BENCHMARK_METRICS"] = "true";
+        foreach ((string name, string value) in environment ?? new Dictionary<string, string>())
+            start.Environment[name] = value;
         start.Environment["Logging__LogLevel__Default"] = "Warning";
 
         Process process = Process.Start(start)

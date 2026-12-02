@@ -1,23 +1,26 @@
 using DbUp;
 using DbUp.Engine;
-using Npgsql;
 
 namespace RouterKely.Postgres;
 
 /// <summary>
-/// Creates the schema and applies the versioned scripts embedded in the binary. The scripts are
-/// named <c>NNNN_name.sql</c>, the Flyway convention, so they can also be applied by an external
-/// tool and read by an operator looking for the table's origin.
+/// Applies the versioned scripts embedded in the binary. The scripts are named <c>NNNN_name.sql</c>,
+/// the Flyway convention, so they can also be applied by an external tool and read by an operator
+/// looking for the table's origin.
 /// </summary>
+/// <remarks>
+/// The database itself belongs to the platform: its role cannot create one, and connecting to
+/// <c>postgres</c> to ask would need privileges the application never has. Only the schema and its
+/// objects are created here, inside the database the connection string already names.
+/// </remarks>
 public static class SchemaMigrator
 {
     private const string Prefix = "RouterKely.Postgres.Migrations.";
 
-    public static void Apply(NpgsqlDataSource dataSource, ILogger logger)
+    public static void Apply(string connectionString, ILogger logger)
     {
-        EnsureDatabase.For.PostgresqlDatabase(ConnectionString(dataSource));
         DatabaseUpgradeResult result = DeployChanges.To
-            .PostgresqlDatabase(ConnectionString(dataSource))
+            .PostgresqlDatabase(ConnectionString(connectionString))
             .WithScripts(Load())
             .LogTo(new UpgradeLog(logger))
             .Build()
@@ -26,8 +29,7 @@ public static class SchemaMigrator
             throw new InvalidOperationException($"The router database schema is not usable: {result.Error}.");
     }
 
-    private static string ConnectionString(NpgsqlDataSource dataSource) =>
-        dataSource.ConnectionString
+    private static string ConnectionString(string? connectionString) => connectionString
         ?? throw new InvalidOperationException("The router database connection string is not available.");
 
     public static IReadOnlyList<SqlScript> Load()

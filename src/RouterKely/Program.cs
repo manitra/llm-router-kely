@@ -34,7 +34,9 @@ try
         // The database holds the configuration, the identities and the usage; the file is read
         // once, only to seed an empty instance, so a deployment needs no writable volume.
         NpgsqlDataSource dataSource = NpgsqlDataSource.Create(databaseUrl!);
-        SchemaMigrator.Apply(dataSource, NullLogger.Instance);
+        // The migrator needs the string as it was configured: Npgsql echoes a connection string
+        // back with its password masked, which is right for a log and wrong for connecting.
+        SchemaMigrator.Apply(databaseUrl!, NullLogger.Instance);
         var postgres = new PostgresConfigurationStore(dataSource, NullLogger.Instance);
         configuration = (await postgres.LoadAsync(configPath, CancellationToken.None)).Configuration;
         store = postgres;
@@ -170,11 +172,13 @@ var identityAdmin = new IdentityAdminService(
     app.Logger);
 
 // One indexed read every few seconds per replica and nothing on a request: a save made by any
-// administrator reaches every pod without a rollout that would cut a streaming response.
+// administrator reaches every pod without a rollout that would cut a streaming response. It is
+// constructed here and started below, because the service collection is already sealed by now.
+ConfigurationWatcher? configurationWatcher = null;
 if (store is not null)
 {
-    ConfigurationVersionSource observed = new(await store.GetVersionAsync(CancellationToken.None));
-    builder.Services.AddSingleton<IHostedService>(_ => new ConfigurationWatcher(
+    var observed = new ConfigurationVersionSource(await store.GetVersionAsync(CancellationToken.None));
+    configurationWatcher = new ConfigurationWatcher(
         store,
         observed,
         async cancellationToken =>
@@ -185,7 +189,7 @@ if (store is not null)
             identityAdmin.Reload(identities);
         },
         TimeSpan.FromSeconds(5),
-        app.Logger));
+        app.Logger);
 }
 var sessions = new UiSessionStore(authenticator);
 var configurations = new ConfigurationAdminService(configPath);
@@ -234,6 +238,9 @@ app.MapGet("/ui/admin/usage", ui.UsageAsync);
 app.MapPost("/ui/actions/config", ui.SaveConfigAsync);
 app.MapPost(AdminUiService.ModelsActionPath, ui.EditModelsAsync);
 app.MapPost("/ui/actions/keys/{id:long}/revoke", ui.RevokeKeyAsync);
+
+if (configurationWatcher is not null)
+    _ = configurationWatcher.StartAsync(app.Lifetime.ApplicationStopping);
 
 await app.RunAsync();
 return 0;

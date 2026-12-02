@@ -172,8 +172,14 @@ try
         + $"{persistence.AllocatedBytesPerRequest:N0} B/routed request | limit <= {MaxAllocatedBytesPerRequest:N0} B => "
         + $"{(persistenceAllocationPass ? "PASS" : "MISS")} (enforced) in {persistence.ElapsedMilliseconds / 1_000d:F1} s");
 
+    // Last, because it starts its own router: the file-backed phases above must not compete with it
+    // for a port or for the measurement window. It runs even when a file-backed assertion missed,
+    // so one run reports everything before it decides.
+    bool databasePass =
+        await DatabaseConfiguration.RunAsync(routerExecutable, temporaryDirectory, warmup, samples) == 0;
+
     if (!allocationPass || !memoryPass || !binarySizePass || !fileCountPass || !payloadAllocationPass ||
-        !streaming.Passed || !persistenceAllocationPass)
+        !streaming.Passed || !persistenceAllocationPass || !databasePass)
         return 1;
 
     if (enforce && (overheadP50 >= 0.250 || overheadP99 >= 1.000))
