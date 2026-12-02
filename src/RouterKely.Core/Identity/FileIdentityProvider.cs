@@ -53,7 +53,9 @@ public sealed class FileIdentityProvider : IIdentityProvider
             if (_current.Version != expectedVersion)
                 throw new InvalidOperationException("The identity snapshot changed. Reload and retry.");
 
-            IdentitySnapshot updated = Apply(_current, mutation);
+            // The mutation is applied by the shared rule, so a file and a database cannot disagree
+            // on what adding a user or revoking a key means.
+            IdentitySnapshot updated = IdentityMutations.Apply(_current, mutation);
             Validate(updated);
             await WriteAsync(updated, cancellationToken);
             _current = updated;
@@ -64,37 +66,6 @@ public sealed class FileIdentityProvider : IIdentityProvider
             _gate.Release();
         }
     }
-
-    private static IdentitySnapshot Apply(IdentitySnapshot snapshot, IdentityMutation mutation) => mutation switch
-    {
-        AddUserMutation add => snapshot with
-        {
-            Version = snapshot.Version + 1,
-            Users = [.. snapshot.Users, add.User]
-        },
-        UpdateUserMutation update => snapshot.Users.Any(user => user.Id == update.User.Id)
-            ? snapshot with
-            {
-                Version = snapshot.Version + 1,
-                Users = snapshot.Users
-                    .Select(user => user.Id == update.User.Id ? update.User : user)
-                    .ToArray()
-            }
-            : throw new InvalidOperationException("User not found."),
-        AddKeyMutation add => snapshot with
-        {
-            Version = snapshot.Version + 1,
-            Keys = [.. snapshot.Keys, add.Key]
-        },
-        RevokeKeyMutation revoke => snapshot with
-        {
-            Version = snapshot.Version + 1,
-            Keys = snapshot.Keys
-                .Select(key => key.Id == revoke.KeyId ? key with { Enabled = false } : key)
-                .ToArray()
-        },
-        _ => throw new ArgumentOutOfRangeException(nameof(mutation))
-    };
 
     private async ValueTask<IdentitySnapshot> ReadAsync(CancellationToken cancellationToken)
     {

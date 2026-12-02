@@ -3,6 +3,7 @@ using RouterKely.Core.Authentication;
 using RouterKely.Core.Identity;
 using RouterKely.Core.Routing;
 using RouterKely.Core.Statistics;
+using RouterKely.Core.Storage;
 using RouterKely.Runtime;
 using Xunit;
 
@@ -119,33 +120,44 @@ public sealed class RouterRuntimeTests : IDisposable
     }
 
     [Fact]
-    public async Task ReloadReportsThePersistenceDirectoryAsRestartOnly()
-    {
-        WriteConfiguration(Config(FastModel));
-        (RouterRuntime runtime, _, _) = Compose(IdentitySnapshot.Empty);
-
-        WriteConfiguration(Config(FastModel, persistenceDirectory: "/data/usage"));
-        IReadOnlyList<string> restartRequired = await runtime.ReloadAsync(CancellationToken.None);
-
-        Assert.Contains("Statistics retention, flush interval and persistence directory", restartRequired);
-        Assert.Equal("/data/usage", runtime.Current.Configuration.Statistics.PersistenceDirectoryPath);
-    }
-
-    [Fact]
     public void CreateRoutesCarriesTheVisionCapability()
     {
         WriteConfiguration(Config(
             """{ "alias": "fast", "upstreamModel": "deepseek-flash", "inputNanoUsdPerMillion": 1, "cachedInputNanoUsdPerMillion": 0, "outputNanoUsdPerMillion": 2, "supportsVision": true }"""));
 
-        ModelRoute route = Assert.Single(RouterRuntime.CreateRoutes(LocalConfiguration.Load(_path).RouterKely));
+        ModelRoute route = Assert.Single(RouterRuntime.CreateRoutes(LocalConfigurationFile.Load(_path).RouterKely));
 
         Assert.True(route.SupportsVision);
+    }
+
+    [Fact]
+    public async Task ReloadAppliesAConfigurationSavedByAnotherReplicaAndReportsRestartOnlySettings()
+    {
+        WriteConfiguration(Config(FastModel));
+        (RouterRuntime runtime, _, _) = Compose(IdentitySnapshot.Empty);
+
+        // What the watcher does when the store's version moves: the configuration another replica
+        // committed, together with the identities saved with it.
+        WriteConfiguration(Config($"{FastModel}, {SmartModel}", listenUrl: "http://127.0.0.1:18099"));
+        RouterConfiguration next = LocalConfigurationFile.Load(_path).RouterKely;
+        var identities = new IdentitySnapshot(
+            0,
+            [new IdentityUser(7, "User", "user@example.com", IdentityRole.User, true, null)],
+            []);
+        IReadOnlyList<string> restartRequired = runtime.ApplyExternal(
+            new ConfigurationEnvelope(next, 2, identities.Users, identities.Keys),
+            identities);
+
+        Assert.Contains("Listen URL", restartRequired);
+        Assert.Equal(["fast", "smart"], runtime.Current.Routes.Select(route => route.Alias));
+        Assert.Equal("http://127.0.0.1:18099", runtime.Current.Configuration.ListenUrl);
+        Assert.Contains(runtime.Identities.Users, user => user.Email == "user@example.com");
     }
 
     private (RouterRuntime Runtime, ApiKeyAuthenticator Authenticator, UsageAccumulator Usage) Compose(
         IdentitySnapshot fileIdentities)
     {
-        RouterConfiguration configuration = LocalConfiguration.Load(_path).RouterKely;
+        RouterConfiguration configuration = LocalConfigurationFile.Load(_path).RouterKely;
         var authenticator = new ApiKeyAuthenticator(
             configuration.ClientApiKey,
             RouterRuntime.CreateEnvironmentAdministrator(configuration),
@@ -157,6 +169,7 @@ public sealed class RouterRuntimeTests : IDisposable
             authenticator.Snapshot,
             configuration.MaxConcurrentRequestsPerUser ?? 32);
         var runtime = new RouterRuntime(
+            null,
             _path,
             new StubIdentityProvider(fileIdentities),
             authenticator,

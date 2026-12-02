@@ -2,6 +2,7 @@ using System.Globalization;
 using System.IO;
 using System.Text.Json;
 using Microsoft.AspNetCore.Http;
+using RouterKely.Configuration;
 
 namespace RouterKely.Configuration;
 
@@ -20,7 +21,7 @@ public sealed class ConfigurationAdminService
     public LocalConfiguration Load()
     {
         lock (_gate)
-            return LocalConfiguration.Load(_path);
+            return LocalConfigurationFile.Load(_path);
     }
 
     public LocalConfiguration LoadRaw()

@@ -8,4 +8,11 @@
     <DebugSymbols Condition="'$(Configuration)' == 'Release'">false</DebugSymbols>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
   </PropertyGroup>
+
+  <ItemGroup>
+    <!-- Single source of truth for the first-start configuration file. -->
+    <EmbeddedResource
+      Include="../../config/router-kely.local.json.example"
+      LogicalName="RouterKely.Configuration.default-configuration.json" />
+  </ItemGroup>
 </Project>

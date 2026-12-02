@@ -4,6 +4,7 @@ using RouterKely.Core.Authentication;
 using RouterKely.Core.Identity;
 using RouterKely.Core.Routing;
 using RouterKely.Core.Statistics;
+using RouterKely.Core.Storage;
 
 namespace RouterKely.Runtime;
 
@@ -39,27 +40,33 @@ public sealed record RouterSnapshot(
 /// </remarks>
 public sealed class RouterRuntime
 {
-    private readonly string _configPath;
+    private readonly IConfigurationStore? _store;
     private readonly IIdentityProvider _identityProvider;
     private readonly ApiKeyAuthenticator _authenticator;
     private readonly UsageAccumulator _usage;
     private readonly RouterConfiguration _startup;
+    private StoredConfiguration _stored;
+    private readonly string? _seedFile;
     private volatile RouterSnapshot _current;
 
     public RouterRuntime(
-        string configPath,
+        IConfigurationStore? store,
+        string? seedFile,
         IIdentityProvider identityProvider,
         ApiKeyAuthenticator authenticator,
         UsageAccumulator usage,
         RouterConfiguration startup)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(configPath);
         ArgumentNullException.ThrowIfNull(identityProvider);
         ArgumentNullException.ThrowIfNull(authenticator);
         ArgumentNullException.ThrowIfNull(usage);
         ArgumentNullException.ThrowIfNull(startup);
 
-        _configPath = configPath;
+        // With no store the configuration comes from the file the composition already read, and a
+        // reload re-reads that same file; with a store, nothing is read from disk again.
+        _store = store;
+        _stored = StoredConfigurationMapper.FromRuntime(startup);
+        _seedFile = seedFile;
         _identityProvider = identityProvider;
         _authenticator = authenticator;
         _usage = usage;
@@ -110,16 +117,41 @@ public sealed class RouterRuntime
     /// </summary>
     public async ValueTask<IReadOnlyList<string>> ReloadAsync(CancellationToken cancellationToken)
     {
-        // Load and validate first: a bad file must leave the running configuration untouched.
-        RouterConfiguration next = LocalConfiguration.Load(_configPath).RouterKely;
-        IdentitySnapshot fileIdentities = await _identityProvider.LoadAsync(cancellationToken);
-        ModelRoute[] routes = CreateRoutes(next);
-        IReadOnlyList<string> restartRequired = RestartRequired(_startup, next);
+        // Load and validate first: a bad configuration must leave the running one untouched.
+        IReadOnlyList<string> restartRequired;
+        if (_store is null)
+        {
+            RouterConfiguration next = LocalConfigurationFile.Load(
+                _seedFile ?? throw new InvalidOperationException("No configuration file is known to this process.")).RouterKely;
+            IdentitySnapshot identities = await _identityProvider.LoadAsync(cancellationToken);
+            restartRequired = StoredConfiguration.RestartRequired(_stored, StoredConfigurationMapper.FromRuntime(next));
+            _stored = StoredConfigurationMapper.FromRuntime(next);
+            Apply(next, CreateRoutes(next), identities);
+            return restartRequired;
+        }
 
-        _authenticator.Update(next.ClientApiKey, CreateEnvironmentAdministrator(next), fileIdentities);
+        ConfigurationEnvelope envelope = await _store.LoadAsync(null, cancellationToken);
+        return ApplyExternal(envelope, await _identityProvider.LoadAsync(cancellationToken));
+    }
+
+    /// <summary>
+    /// Applies a configuration (and the identities saved with it) that another replica wrote.
+    /// </summary>
+    public IReadOnlyList<string> ApplyExternal(ConfigurationEnvelope envelope, IdentitySnapshot identities)
+    {
+        RouterConfiguration next = envelope.Configuration;
+        StoredConfiguration stored = StoredConfigurationMapper.FromRuntime(next);
+        IReadOnlyList<string> restartRequired = StoredConfiguration.RestartRequired(_stored, stored);
+        _stored = stored;
+        Apply(next, CreateRoutes(next), identities);
+        return restartRequired;
+    }
+
+    private void Apply(RouterConfiguration next, ModelRoute[] routes, IdentitySnapshot identities)
+    {
+        _authenticator.Update(next.ClientApiKey, CreateEnvironmentAdministrator(next), identities);
         _usage.Update(routes, _authenticator.Snapshot);
         _current = Build(next, routes);
-        return restartRequired;
     }
 
     private static RouterSnapshot Build(RouterConfiguration configuration, ModelRoute[] routes)
@@ -132,31 +164,5 @@ public sealed class RouterRuntime
             configuration.Upstream.ApiKey,
             configuration.MaxRequestBodyBytes,
             configuration.MaxModelPrefixBytes);
-    }
-
-    private static IReadOnlyList<string> RestartRequired(
-        RouterConfiguration running,
-        RouterConfiguration next)
-    {
-        List<string> fields = [];
-        if (!string.Equals(running.ListenUrl, next.ListenUrl, StringComparison.Ordinal))
-            fields.Add("Listen URL");
-        if (running.EffectiveMaxConcurrentRequests != next.EffectiveMaxConcurrentRequests)
-            fields.Add("Max concurrent requests");
-        if (running.EffectiveMaxConcurrentRequestsPerUser != next.EffectiveMaxConcurrentRequestsPerUser)
-            fields.Add("Max concurrent requests per user");
-        if (!string.Equals(running.Identity.FilePath, next.Identity.FilePath, StringComparison.Ordinal) ||
-            running.Identity.MaxUsers != next.Identity.MaxUsers ||
-            running.Identity.MaxKeys != next.Identity.MaxKeys)
-            fields.Add("Identity file and limits");
-        if (running.Statistics.FlushIntervalMilliseconds != next.Statistics.FlushIntervalMilliseconds ||
-            running.Statistics.HourlyRetentionHours != next.Statistics.HourlyRetentionHours ||
-            running.Statistics.DailyRetentionDays != next.Statistics.DailyRetentionDays ||
-            !string.Equals(
-                running.Statistics.EffectivePersistenceDirectoryPath,
-                next.Statistics.EffectivePersistenceDirectoryPath,
-                StringComparison.Ordinal))
-            fields.Add("Statistics retention, flush interval and persistence directory");
-        return fields;
     }
 }

@@ -1,13 +1,17 @@
 using System.Globalization;
 using System.Net;
+using Microsoft.Extensions.Logging.Abstractions;
+using Npgsql;
 using RouterKely.Compatibility;
 using RouterKely.Configuration;
 using RouterKely.Core.Authentication;
 using RouterKely.Core.Identity;
 using RouterKely.Core.Statistics;
+using RouterKely.Core.Storage;
 using RouterKely.Identity;
 using RouterKely.Proxy;
 using RouterKely.Runtime;
+using RouterKely.Postgres;
 using RouterKely.Statistics;
 using RouterKely.Ui;
 
@@ -18,19 +22,35 @@ string? configuredPath = Environment.GetEnvironmentVariable("ROUTERKELY_CONFIG")
 string configPath = string.IsNullOrWhiteSpace(configuredPath)
     ? FindLocalConfiguration()
     : configuredPath;
-LocalConfiguration localConfiguration;
+string? databaseUrl = Environment.GetEnvironmentVariable("ROUTERKELY_DATABASE");
+bool usesDatabase = !string.IsNullOrWhiteSpace(databaseUrl);
+
+RouterConfiguration configuration;
+IConfigurationStore? store = null;
 try
 {
-    localConfiguration = LocalConfiguration.Load(configPath);
+    if (usesDatabase)
+    {
+        // The database holds the configuration, the identities and the usage; the file is read
+        // once, only to seed an empty instance, so a deployment needs no writable volume.
+        NpgsqlDataSource dataSource = NpgsqlDataSource.Create(databaseUrl!);
+        SchemaMigrator.Apply(dataSource, NullLogger.Instance);
+        var postgres = new PostgresConfigurationStore(dataSource, NullLogger.Instance);
+        configuration = (await postgres.LoadAsync(configPath, CancellationToken.None)).Configuration;
+        store = postgres;
+    }
+    else
+    {
+        configuration = LocalConfigurationFile.Load(configPath).RouterKely;
+    }
 }
-catch (InvalidOperationException exception)
+catch (Exception exception) when (exception is InvalidOperationException or NpgsqlException)
 {
     // Startup failures are read by an operator in the platform's log view, so report the
     // message without a stack trace.
     Console.Error.WriteLine($"router-kely: {exception.Message}");
     return 1;
 }
-RouterConfiguration configuration = localConfiguration.RouterKely;
 
 var builder = WebApplication.CreateSlimBuilder(args);
 builder.WebHost.UseUrls(configuration.ListenUrl);
@@ -49,7 +69,7 @@ var handler = new SocketsHttpHandler
 
 var client = new HttpMessageInvoker(handler);
 
-var identityProvider = new FileIdentityProvider(
+IIdentityProvider identityProvider = store?.Identities ?? new FileIdentityProvider(
     configuration.Identity.FilePath,
     configuration.Identity.MaxUsers,
     configuration.Identity.MaxKeys,
@@ -70,7 +90,8 @@ var usage = new UsageAccumulator(
     authenticator.Snapshot,
     configuration.EffectiveMaxConcurrentRequestsPerUser);
 var runtime = new RouterRuntime(
-    configPath,
+    store,
+    store is null ? configPath : null,
     identityProvider,
     authenticator,
     usage,
@@ -117,6 +138,23 @@ if (configuration.Statistics.EffectivePersistenceDirectoryPath is { } usageDirec
     usage.RestoreDailyCost(restoredCostByUser);
     pumpStatistics = fileStatistics;
 }
+else if (store?.Usage is PostgresStatisticsProvider postgresUsage)
+{
+    postgresUsage.Inner = inMemoryStatistics;
+    try
+    {
+        usage.RestoreDailyCost(await postgresUsage.LoadAsync(
+            configuration.Statistics.DailyRetentionDays,
+            CancellationToken.None));
+    }
+    catch (NpgsqlException exception)
+    {
+        Console.Error.WriteLine($"router-kely: the usage store is not usable: {exception.Message}");
+        return 1;
+    }
+
+    pumpStatistics = postgresUsage;
+}
 // The logger comes from the host, so upstream failures land in the platform's log view.
 var proxy = new ProxyService(
     authenticator,
@@ -130,6 +168,25 @@ var identityAdmin = new IdentityAdminService(
     fileIdentities,
     runtime,
     app.Logger);
+
+// One indexed read every few seconds per replica and nothing on a request: a save made by any
+// administrator reaches every pod without a rollout that would cut a streaming response.
+if (store is not null)
+{
+    ConfigurationVersionSource observed = new(await store.GetVersionAsync(CancellationToken.None));
+    builder.Services.AddSingleton<IHostedService>(_ => new ConfigurationWatcher(
+        store,
+        observed,
+        async cancellationToken =>
+        {
+            ConfigurationEnvelope envelope = await store.LoadAsync(null, cancellationToken);
+            IdentitySnapshot identities = await identityProvider.LoadAsync(cancellationToken);
+            runtime.ApplyExternal(envelope, identities);
+            identityAdmin.Reload(identities);
+        },
+        TimeSpan.FromSeconds(5),
+        app.Logger));
+}
 var sessions = new UiSessionStore(authenticator);
 var configurations = new ConfigurationAdminService(configPath);
 var ui = new AdminUiService(
@@ -139,7 +196,7 @@ var ui = new AdminUiService(
     sessions,
     runtime,
     inMemoryStatistics,
-    configuration.Statistics.EffectivePersistenceDirectoryPath is not null,
+    configuration.Statistics.EffectivePersistenceDirectoryPath is not null || store?.Usage is not null,
     app.Logger);
 
 app.MapGet("/", static () => Results.Text("Router Kely is running. Use /v1 as the OpenAI-compatible base path.\n"));

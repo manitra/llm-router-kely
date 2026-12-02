@@ -44,7 +44,7 @@ public sealed class LocalConfigurationTests : IDisposable
         Environment.SetEnvironmentVariable("ROUTERKELY_DEEPSEEK_API_KEY", "upstream-secret");
         try
         {
-            LocalConfiguration loaded = LocalConfiguration.Load(_tempPath);
+            LocalConfiguration loaded = LocalConfigurationFile.Load(_tempPath);
 
             Assert.True(File.Exists(_tempPath));
             string written = File.ReadAllText(_tempPath);
@@ -65,7 +65,7 @@ public sealed class LocalConfigurationTests : IDisposable
         Seed();
         string original = File.ReadAllText(_tempPath);
 
-        LocalConfiguration.Load(_tempPath);
+        LocalConfigurationFile.Load(_tempPath);
 
         Assert.Equal(original, File.ReadAllText(_tempPath));
     }
@@ -77,7 +77,7 @@ public sealed class LocalConfigurationTests : IDisposable
         Environment.SetEnvironmentVariable(AdminEnvVar, null);
         Environment.SetEnvironmentVariable(UpstreamEnvVar, null);
 
-        var exception = Assert.Throws<InvalidOperationException>(() => LocalConfiguration.Load(_tempPath));
+        var exception = Assert.Throws<InvalidOperationException>(() => LocalConfigurationFile.Load(_tempPath));
 
         // Both variables must be named in a single failure so the operator fixes them in one pass.
         Assert.Contains(AdminEnvVar, exception.Message);
@@ -93,7 +93,7 @@ public sealed class LocalConfigurationTests : IDisposable
         Seed();
         Environment.SetEnvironmentVariable(UpstreamEnvVar, null);
 
-        var exception = Assert.Throws<InvalidOperationException>(() => LocalConfiguration.Load(_tempPath));
+        var exception = Assert.Throws<InvalidOperationException>(() => LocalConfigurationFile.Load(_tempPath));
 
         Assert.Contains(UpstreamEnvVar, exception.Message);
         Assert.DoesNotContain(AdminEnvVar, exception.Message);
@@ -103,7 +103,7 @@ public sealed class LocalConfigurationTests : IDisposable
     public void LoadExpandsEnvReferencesAndValidatePasses()
     {
         Seed();
-        LocalConfiguration loaded = LocalConfiguration.Load(_tempPath);
+        LocalConfiguration loaded = LocalConfigurationFile.Load(_tempPath);
 
         Assert.Equal("admin-secret", loaded.RouterKely.ClientApiKey);
         Assert.Equal("upstream-secret", loaded.RouterKely.Upstream.ApiKey);
@@ -125,7 +125,7 @@ public sealed class LocalConfigurationTests : IDisposable
         Seed();
         Environment.SetEnvironmentVariable(UpstreamEnvVar, null);
 
-        var exception = Assert.Throws<InvalidOperationException>(() => LocalConfiguration.Load(_tempPath));
+        var exception = Assert.Throws<InvalidOperationException>(() => LocalConfigurationFile.Load(_tempPath));
         Assert.Contains("RouterKely.Upstream.ApiKey", exception.Message);
         Assert.Contains(UpstreamEnvVar, exception.Message);
     }
@@ -144,7 +144,7 @@ public sealed class LocalConfigurationTests : IDisposable
                     "maxOutputTokens": 393216
             """);
 
-        var exception = Assert.Throws<InvalidOperationException>(() => LocalConfiguration.Load(_tempPath));
+        var exception = Assert.Throws<InvalidOperationException>(() => LocalConfigurationFile.Load(_tempPath));
         Assert.Contains("MaxContextTokens", exception.Message);
     }
 
@@ -158,7 +158,7 @@ public sealed class LocalConfigurationTests : IDisposable
                     "maxOutputTokens": 393216
             """);
 
-        var exception = Assert.Throws<InvalidOperationException>(() => LocalConfiguration.Load(_tempPath));
+        var exception = Assert.Throws<InvalidOperationException>(() => LocalConfigurationFile.Load(_tempPath));
         Assert.Contains("MaxContextTokens", exception.Message);
     }
 
@@ -173,7 +173,7 @@ public sealed class LocalConfigurationTests : IDisposable
                     "maxOutputTokens": 393216
             """);
 
-        LocalConfiguration loaded = LocalConfiguration.Load(_tempPath);
+        LocalConfiguration loaded = LocalConfigurationFile.Load(_tempPath);
 
         Assert.Equal(1048576, loaded.RouterKely.Models[0].MaxContextTokens);
         Assert.Equal(655360, loaded.RouterKely.Models[0].MaxInputTokens);

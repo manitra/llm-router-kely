@@ -8,19 +8,10 @@ namespace RouterKely.Configuration;
 public sealed class LocalConfiguration
 {
     /// <summary>Embedded copy of <c>config/router-kely.local.json.example</c>, written on first startup.</summary>
-    internal const string DefaultTemplateResourceName = "RouterKely.Configuration.default-configuration.json";
+    public const string DefaultTemplateResourceName = "RouterKely.Configuration.default-configuration.json";
 
     public RouterConfiguration RouterKely { get; init; } = new();
 
-    public static LocalConfiguration Load(string path)
-    {
-        EnsureConfigurationFileExists(path);
-
-        LocalConfiguration configuration = LoadRaw(path);
-        configuration.RouterKely.ExpandEnvironmentReferences(Path.GetFullPath(path));
-        configuration.RouterKely.Validate();
-        return configuration;
-    }
 
     public static LocalConfiguration LoadRaw(string path)
     {
@@ -35,59 +26,6 @@ public sealed class LocalConfiguration
 
         configuration.RouterKely.ResolvePaths(Path.GetDirectoryName(Path.GetFullPath(path))!);
         return configuration;
-    }
-
-    /// <summary>
-    /// Creates the configuration file from the built-in default when it is absent, so a first
-    /// start (or a reset that deletes it) yields an editable file referencing the secrets
-    /// through environment variables instead of a startup failure.
-    /// </summary>
-    private static void EnsureConfigurationFileExists(string path)
-    {
-        if (File.Exists(path))
-            return;
-
-        string fullPath = Path.GetFullPath(path);
-        byte[] template = ReadDefaultTemplate();
-        using Stream resource = new MemoryStream(template);
-
-        try
-        {
-            Directory.CreateDirectory(Path.GetDirectoryName(fullPath)!);
-            using (FileStream stream = new(fullPath, FileMode.CreateNew, FileAccess.Write, FileShare.None))
-            {
-                resource.CopyTo(stream);
-                stream.Flush(true);
-            }
-
-            if (!OperatingSystem.IsWindows())
-                File.SetUnixFileMode(fullPath, UnixFileMode.UserRead | UnixFileMode.UserWrite);
-        }
-        catch (IOException) when (File.Exists(fullPath))
-        {
-            return; // Another process created it first.
-        }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
-        {
-            throw new InvalidOperationException(
-                $"Cannot create the configuration file '{fullPath}': {exception.Message}. "
-                + "The directory is not writable by this user. Mount a Docker volume, or chown the "
-                + "host directory to 1654:1654.",
-                exception);
-        }
-
-        Console.Error.WriteLine(
-            $"router-kely: created {fullPath} from the built-in default. "
-            + "Edit it to set models, prices and quotas; the secrets it references come from the environment.");
-    }
-
-    private static byte[] ReadDefaultTemplate()
-    {
-        using Stream stream = typeof(LocalConfiguration).Assembly.GetManifestResourceStream(DefaultTemplateResourceName)
-            ?? throw new InvalidOperationException($"Missing embedded resource '{DefaultTemplateResourceName}'.");
-        using var buffer = new MemoryStream();
-        stream.CopyTo(buffer);
-        return buffer.ToArray();
     }
 }
 
@@ -118,11 +56,11 @@ public sealed class RouterConfiguration
 
     public int? MaxConcurrentRequestsPerUser { get; init; }
 
-    internal int EffectiveMaxConcurrentRequests => MaxConcurrentRequests ?? 256;
+    public int EffectiveMaxConcurrentRequests => MaxConcurrentRequests ?? 256;
 
-    internal int EffectiveMaxConcurrentRequestsPerUser => MaxConcurrentRequestsPerUser ?? 32;
+    public int EffectiveMaxConcurrentRequestsPerUser => MaxConcurrentRequestsPerUser ?? 32;
 
-    internal void ExpandEnvironmentReferences(string sourcePath)
+    public void ExpandEnvironmentReferences(string sourcePath)
     {
         Identity ??= new IdentityConfiguration();
         Statistics ??= new StatisticsConfiguration();
@@ -183,7 +121,7 @@ public sealed class RouterConfiguration
         return builder.ToString().TrimEnd();
     }
 
-    internal void ResolvePaths(string configurationDirectory)
+    public void ResolvePaths(string configurationDirectory)
     {
         Identity ??= new IdentityConfiguration();
         if (!Path.IsPathRooted(Identity.FilePath))
@@ -197,7 +135,7 @@ public sealed class RouterConfiguration
         }
     }
 
-    internal void Validate()
+    public void Validate()
     {
         if (!Uri.TryCreate(ListenUrl, UriKind.Absolute, out _))
             throw new InvalidOperationException("RouterKely.ListenUrl must be an absolute URL.");
@@ -310,7 +248,7 @@ public sealed record IdentityConfiguration
 
     public string EnvironmentAdminEmail { get; init; } = "admin@localhost";
 
-    internal void Validate()
+    public void Validate()
     {
         if (string.IsNullOrWhiteSpace(FilePath))
             throw new InvalidOperationException("Identity.FilePath is required.");
@@ -386,10 +324,10 @@ public sealed class StatisticsConfiguration
     public string? PersistenceDirectoryPath { get; set; }
 
     /// <summary>The configured directory when persistence is on, otherwise <see langword="null"/>.</summary>
-    internal string? EffectivePersistenceDirectoryPath =>
+    public string? EffectivePersistenceDirectoryPath =>
         string.IsNullOrEmpty(PersistenceDirectoryPath) ? null : PersistenceDirectoryPath;
 
-    internal void Validate()
+    public void Validate()
     {
         if (FlushIntervalMilliseconds is < 100 or > 60_000)
             throw new InvalidOperationException("Statistics.FlushIntervalMilliseconds must be between 100 and 60000.");
@@ -405,4 +343,4 @@ public sealed class StatisticsConfiguration
 
 [JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase)]
 [JsonSerializable(typeof(LocalConfiguration))]
-internal sealed partial class LocalConfigurationJsonContext : JsonSerializerContext;
+public sealed partial class LocalConfigurationJsonContext : JsonSerializerContext;

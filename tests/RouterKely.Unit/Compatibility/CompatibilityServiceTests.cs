@@ -104,7 +104,7 @@ public sealed class CompatibilityServiceTests : IDisposable
 
     private CompatibilityService Compose()
     {
-        RouterConfiguration configuration = LocalConfiguration.Load(_path).RouterKely;
+        RouterConfiguration configuration = LocalConfigurationFile.Load(_path).RouterKely;
         var authenticator = new ApiKeyAuthenticator(
             configuration.ClientApiKey,
             RouterRuntime.CreateEnvironmentAdministrator(configuration),
@@ -116,6 +116,7 @@ public sealed class CompatibilityServiceTests : IDisposable
             authenticator.Snapshot,
             configuration.MaxConcurrentRequestsPerUser ?? 32);
         var runtime = new RouterRuntime(
+            null,
             _path,
             new StubIdentityProvider(),
             authenticator,

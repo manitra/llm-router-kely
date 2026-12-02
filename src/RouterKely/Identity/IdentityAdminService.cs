@@ -121,6 +121,12 @@ public sealed class IdentityAdminService
         }
     }
 
+    /// <summary>
+    /// Adopts the snapshot another replica saved, without writing it back. The watcher calls this
+    /// so the version this replica optimistically writes against stays current.
+    /// </summary>
+    public void Reload(IdentitySnapshot snapshot) => _fileSnapshot = snapshot;
+
     private async ValueTask ApplyAsync(IdentityMutation mutation, CancellationToken cancellationToken)
     {
         _fileSnapshot = await _provider.ApplyAsync(
