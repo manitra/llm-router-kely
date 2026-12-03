@@ -180,7 +180,65 @@ public sealed class LocalConfigurationTests : IDisposable
         Assert.Equal(393216, loaded.RouterKely.Models[0].MaxOutputTokens);
     }
 
-    private void Seed(string? modelTokenFields = null)
+    [Fact]
+    public void LoadSeedReadsTheFileWhenOneIsProvidedAndWritesNothing()
+    {
+        string directory = Path.Combine(Path.GetTempPath(), $"router-kely-seed-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(directory);
+        string path = Path.Combine(directory, "router-kely.local.json");
+        try
+        {
+            SeedInto(path);
+            string original = File.ReadAllText(path);
+
+            LocalConfiguration seeded = LocalConfigurationFile.LoadSeed(path);
+
+            Assert.Equal("test", seeded.RouterKely.Models[0].Alias);
+            Assert.Equal(original, File.ReadAllText(path));
+            Assert.Equal(["router-kely.local.json"], Directory.GetFileSystemEntries(directory).Select(Path.GetFileName));
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void LoadSeedFormatsTheBuiltInDefaultWhenTheDirectoryCannotBeWritten()
+    {
+        // A database deployment mounts its file system read only, so seeding must never create the
+        // file there: the rows are the only copy of the configuration.
+        if (OperatingSystem.IsWindows())
+            return;
+        string directory = Path.Combine(Path.GetTempPath(), $"router-kely-seed-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(directory);
+        string missing = Path.Combine(directory, "config", "router-kely.local.json");
+        string? previousAdmin = Environment.GetEnvironmentVariable("ROUTERKELY_ADMIN_API_KEY");
+        string? previousUpstream = Environment.GetEnvironmentVariable("ROUTERKELY_DEEPSEEK_API_KEY");
+        Environment.SetEnvironmentVariable("ROUTERKELY_ADMIN_API_KEY", "admin-secret");
+        Environment.SetEnvironmentVariable("ROUTERKELY_DEEPSEEK_API_KEY", "upstream-secret");
+        try
+        {
+            File.SetUnixFileMode(directory, UnixFileMode.UserRead | UnixFileMode.UserExecute);
+
+            LocalConfiguration seeded = LocalConfigurationFile.LoadSeed(missing);
+
+            Assert.NotEmpty(seeded.RouterKely.Models);
+            Assert.Equal("admin-secret", seeded.RouterKely.ClientApiKey);
+            Assert.False(Directory.Exists(Path.GetDirectoryName(missing)));
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("ROUTERKELY_ADMIN_API_KEY", previousAdmin);
+            Environment.SetEnvironmentVariable("ROUTERKELY_DEEPSEEK_API_KEY", previousUpstream);
+            File.SetUnixFileMode(directory, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    private void Seed(string? modelTokenFields = null) => SeedInto(_tempPath, modelTokenFields);
+
+    private void SeedInto(string path, string? modelTokenFields = null)
     {
         // Source-generated deserialization does not preserve property initializer
         // defaults, so a config that omits a field deserializes to 0/null. Keep this
@@ -230,6 +288,6 @@ public sealed class LocalConfigurationTests : IDisposable
             .Replace("MODEL_TOKEN_FIELDS", modelTokenFields ?? string.Empty, StringComparison.Ordinal)
             .Replace("ADMIN_VAR", AdminEnvVar, StringComparison.Ordinal)
             .Replace("UPSTREAM_VAR", UpstreamEnvVar, StringComparison.Ordinal);
-        File.WriteAllText(_tempPath, content);
+        File.WriteAllText(path, content);
     }
 }

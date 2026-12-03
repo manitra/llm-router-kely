@@ -34,7 +34,12 @@ public sealed class RouterConfiguration
     /// <summary>Upper bound on configurable model routes, shared by validation and the admin UI.</summary>
     public const int MaxModelRoutes = 64;
 
-    public string ListenUrl { get; set; } = "http://127.0.0.1:8080";
+    /// <summary>
+    /// Where the HTTP server listens. The default is every interface: a first start reads a template
+    /// that names 0.0.0.0, and a value deserialized without this property takes the default, so the
+    /// default decides which address a container actually serves on.
+    /// </summary>
+    public string ListenUrl { get; set; } = "http://0.0.0.0:8080";
 
     public string ClientApiKey { get; set; } = string.Empty;
 

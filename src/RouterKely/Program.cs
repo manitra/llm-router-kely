@@ -39,6 +39,7 @@ try
         SchemaMigrator.Apply(databaseUrl!, NullLogger.Instance);
         var postgres = new PostgresConfigurationStore(dataSource, NullLogger.Instance);
         configuration = (await postgres.LoadAsync(configPath, CancellationToken.None)).Configuration;
+        postgres.Current = configuration;
         store = postgres;
     }
     else
@@ -55,7 +56,13 @@ catch (Exception exception) when (exception is InvalidOperationException or Npgs
 }
 
 var builder = WebApplication.CreateSlimBuilder(args);
-builder.WebHost.UseUrls(configuration.ListenUrl);
+// The listener is bound explicitly. In a container running on the full ASP.NET runtime, a URL
+// string handed to UseUrls was observed to be ignored in favour of the platform's port and a
+// loopback address; an explicit listener leaves nothing to resolve.
+System.Uri listenUrl = new(configuration.ListenUrl);
+builder.WebHost.ConfigureKestrel(options => options.Listen(
+    listenUrl.IsLoopback ? System.Net.IPAddress.Loopback : System.Net.IPAddress.Any,
+    listenUrl.Port));
 
 var handler = new SocketsHttpHandler
 {

@@ -26,6 +26,12 @@ public sealed class PostgresConfigurationStore : IConfigurationStore
 
     internal NpgsqlDataSource DataSource => _dataSource;
 
+    /// <summary>
+    /// The configuration this process is already running. A seed fills what the rows lack; it never
+    /// changes a listening address, because the listener is bound once, before the store is read.
+    /// </summary>
+    internal RouterConfiguration? Current { get; set; }
+
     public IIdentityProvider Identities { get; }
 
     public IStatisticsProvider Usage { get; }
@@ -56,8 +62,11 @@ public sealed class PostgresConfigurationStore : IConfigurationStore
                         "The router configuration table is empty and no configuration file was given to seed it from.");
 
                 // First start of a database: the file is read as the original startup read it, and
-                // written once. Every later start reads the rows and never the file again.
-                stored = StoredConfigurationMapper.FromRuntime(LocalConfigurationFile.Load(seedFile).RouterKely);
+                // written once. Every later start reads the rows and never the file again. The
+                // listener already comes from those rows, so the template must not move it back to
+                // whatever address the file names.
+                stored = StoredConfigurationMapper.FromRuntime(LocalConfigurationFile.LoadSeed(seedFile).RouterKely);
+                stored.ListenUrl = Current?.ListenUrl ?? stored.ListenUrl;
                 identities = await ConfigurationRows.ReadIdentitiesAsync(connection, transaction, cancellationToken);
                 stored.Validate();
                 await ConfigurationRows.WriteAsync(connection, transaction, stored, identities, cancellationToken);
